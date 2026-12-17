@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { previewMode, supabase } from './supabase';
-import { api } from './api';
+import { clearInitialAuthUrlError, previewMode, supabase, supabaseProjectRef } from './supabase';
+import { api, ApiError } from './api';
 
 export type Role = 'admin' | 'staff' | 'customer';
 export interface Me {
@@ -34,6 +34,19 @@ interface AuthState {
 
 const Ctx = createContext<AuthState | null>(null);
 
+/** Turns a failed /api/me call after a successful Supabase sign-in into an actionable message. */
+function explainProfileError(e: unknown): string {
+  const project = supabaseProjectRef ? ` (${supabaseProjectRef})` : '';
+  if (e instanceof ApiError) {
+    if (e.status === 0) return 'Signed in with Supabase, but the RentTrace API (http://localhost:3001) is not reachable. Is `npm run dev` running?';
+    if (e.status === 401)
+      return `Signed in with Supabase${project}, but the RentTrace server rejected the session. SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in .env must belong to the same project as VITE_SUPABASE_URL. Run \`npm run check:config\`.`;
+    if (e.status === 403)
+      return `Signed in with Supabase${project}, but RentTrace has no profile for this account. Usually DATABASE_URL points to a different Supabase project, or the migrations were not run on this project. Run \`npm run check:config\`.`;
+  }
+  return (e as Error).message;
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [me, setMe] = useState<Me | null>(null);
@@ -52,8 +65,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setMe(r.user);
       setShop(r.shop);
       setError(null);
+      clearInitialAuthUrlError();
     } catch (e) {
-      setError((e as Error).message);
+      setError(explainProfileError(e));
       setMe(null);
     }
   }, []);
@@ -77,7 +91,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
     const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
       setSession(s);
-      if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'USER_UPDATED') void loadProfile(s);
+      // Supabase advises against calling other auth methods inside this callback (it can deadlock),
+      // so the profile request — which reads the session token — runs on the next tick.
+      if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'USER_UPDATED') setTimeout(() => void loadProfile(s), 0);
     });
     return () => sub.subscription.unsubscribe();
   }, [loadProfile]);

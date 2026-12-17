@@ -3,6 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import type { AppDeps } from './deps.js';
+import { refFromProjectUrl, supabaseConfigWarnings } from '../shared/supabase-ref.js';
 import { authenticate } from './lib/auth.js';
 import { errorHandler } from './lib/errors.js';
 import { equipmentRoutes } from './routes/equipment.js';
@@ -35,6 +36,9 @@ export function createApp(deps: AppDeps) {
       database: dbOk,
       hindsight,
       ai: deps.ai ? { configured: true, text_model: deps.ai.textModel, vision_model: deps.ai.visionModel } : { configured: false },
+      // Public project ref + mismatch warnings only; never keys or passwords.
+      supabase_project: refFromProjectUrl(deps.config.SUPABASE_URL),
+      config_warnings: supabaseConfigWarnings(deps.config),
       latency_ms: Date.now() - started,
     });
   });

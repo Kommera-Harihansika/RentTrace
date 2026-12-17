@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../lib/auth';
-import { previewMode, supabase } from '../../lib/supabase';
+import { getInitialAuthUrlError, previewMode, supabase } from '../../lib/supabase';
 import { Button, ErrorState, Field, Input, Notice } from '../../components/ui';
 import { Logo } from '../../components/Layout';
 import { homeFor } from '../../App';
@@ -60,12 +60,13 @@ function GoogleButton({ onError }: { onError: (m: string) => void }) {
 }
 
 export function Login() {
-  const { signIn, me } = useAuth();
+  const { signIn, me, session, error: profileError, refresh, signOut } = useAuth();
   const nav = useNavigate();
-  const loc = useLocation() as { state?: { from?: string } };
+  const loc = useLocation() as { pathname: string; state?: { from?: string } };
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [err, setErr] = useState<string | null>(null);
+  // Errors Supabase sent back in the address bar (e.g. after Google sign-in) are shown here.
+  const [err, setErr] = useState<string | null>(loc.pathname === '/login' ? getInitialAuthUrlError()?.message ?? null : null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (me) nav(loc.state?.from ?? homeFor(me.role), { replace: true });
@@ -84,6 +85,15 @@ export function Login() {
   };
   return (
     <Shell title="Sign in" subtitle="Admins, staff and customers all sign in here." footer={<>New customer? <Link className="font-medium text-teal-700" to="/register">Create an account</Link></>}>
+      {session && !me && profileError && (
+        <div className="mb-4 space-y-2">
+          <ErrorState message={profileError} />
+          <div className="flex gap-2">
+            <Button size="sm" variant="secondary" onClick={() => void refresh()}>Try again</Button>
+            <Button size="sm" variant="ghost" onClick={() => void signOut()}>Sign out</Button>
+          </div>
+        </div>
+      )}
       <form onSubmit={submit} className="space-y-4">
         {err && <ErrorState message={err} />}
         <Field label="Email"><Input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
@@ -149,7 +159,9 @@ export function ForgotPassword() {
   return (
     <Shell title="Reset your password" subtitle="We'll email you a secure link." footer={<Link className="font-medium text-teal-700" to="/login">Back to sign in</Link>}>
       {sent ? (
-        <Notice tone="success">If an account exists for {email}, a reset link is on its way.</Notice>
+        <Notice tone="success">
+          If an account exists for {email}, a reset link is on its way. Open the <b>newest</b> email on <b>this computer, in this browser</b>, while RentTrace is running — the link brings you back to {window.location.origin}.
+        </Notice>
       ) : (
         <form
           className="space-y-4"
@@ -180,22 +192,36 @@ export function ResetPassword() {
   const { updatePassword } = useAuth();
   const nav = useNavigate();
   const [ready, setReady] = useState(false);
+  const [timedOut, setTimedOut] = useState(false);
   const [pw, setPw] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const linkError = getInitialAuthUrlError()?.message ?? null;
   useEffect(() => {
-    if (!supabase) return;
+    if (!supabase || linkError) return;
     // Supabase signs the user in from the recovery link and emits PASSWORD_RECOVERY.
     const { data } = supabase.auth.onAuthStateChange((event) => {
       if (event === 'PASSWORD_RECOVERY' || event === 'SIGNED_IN') setReady(true);
     });
     supabase.auth.getSession().then(({ data: d }) => d.session && setReady(true));
-    return () => data.subscription.unsubscribe();
-  }, []);
+    const t = setTimeout(() => setTimedOut(true), 8000);
+    return () => {
+      clearTimeout(t);
+      data.subscription.unsubscribe();
+    };
+  }, [linkError]);
   return (
-    <Shell title="Choose a new password" subtitle="Opened from your reset email.">
-      {!ready ? (
-        <Notice>Waiting for the secure link to be verified… If nothing happens, request a new link.</Notice>
+    <Shell title="Choose a new password" subtitle="Opened from your reset email." footer={<Link className="font-medium text-teal-700" to="/forgot-password">Request a new reset link</Link>}>
+      {linkError ? (
+        <ErrorState message={linkError} />
+      ) : !supabase ? (
+        <ErrorState message="Supabase is not configured (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY)." />
+      ) : !ready ? (
+        <Notice tone={timedOut ? 'warn' : 'info'}>
+          {timedOut
+            ? 'No valid reset link was detected. Open this page only from the newest reset email, on the same computer and browser where you requested it. If the link opened a different address (or "This site can\'t be reached"), add ' + window.location.origin + '/** to Redirect URLs in Supabase → Authentication → URL Configuration and request a new link.'
+            : 'Verifying your reset link…'}
+        </Notice>
       ) : (
         <form
           className="space-y-4"

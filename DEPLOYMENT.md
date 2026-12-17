@@ -90,4 +90,7 @@ an error boundary keeps a crashed page from taking down the app.
 | `403 No RentTrace profile exists` | No shop existed when the user signed up. Create a shop, then insert the profile, or delete the user and sign up again. |
 | Realtime dot shows "Reconnecting" | Check the migration added the tables to `supabase_realtime` (Database → Replication). |
 | Memories stuck "Queued" | Check `/api/health`. Then use *Memory engine → Retry pending now* or run `npm run memory:sync`. |
+| Google sign-in returns to the sign-in page | Run `npm run check:config`. Usually `DATABASE_URL` is from a different Supabase project than `SUPABASE_URL`, or no shop exists yet. The sign-in page now shows the exact reason. |
+| "Failed to fetch" on sign-in | `VITE_SUPABASE_URL` is wrong, or `.env` was edited without restarting `npm run dev` (Vite reads `.env` only at start-up). |
+| Reset link: "This site can't be reached" | Add `http://localhost:5173/**` (and your Vercel URL + `/**`) to Supabase → Authentication → URL Configuration → Redirect URLs, keep `npm run dev` running, and open the newest email on the same computer. |
 | Reflection "unavailable" | Your Hindsight server has no LLM provider configured. |

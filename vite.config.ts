@@ -5,7 +5,7 @@ import path from 'node:path';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  resolve: { alias: { '@shared': path.resolve(__dirname, 'shared') } },
+  resolve: { alias: { '@shared': path.resolve(import.meta.dirname, 'shared') } },
   server: {
     port: 5173,
     proxy: {

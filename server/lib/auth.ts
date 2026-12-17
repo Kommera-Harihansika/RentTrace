@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { Db } from './db.js';
 import { one } from './db.js';
 import { forbidden, unauthorized, HttpError } from './errors.js';
+import { logger } from './logger.js';
 
 export type Role = 'admin' | 'staff' | 'customer';
 
@@ -32,7 +33,11 @@ export class SupabaseAuth implements AuthVerifier, AuthAdmin {
   }
   async verify(token: string) {
     const { data, error } = await this.admin.auth.getUser(token);
-    if (error || !data.user) return null;
+    if (error || !data.user) {
+      // Logged (never the token itself) so a project/key mismatch is visible in the API terminal.
+      logger.warn('Supabase rejected an access token', { reason: error?.message ?? 'no user', status: error?.status });
+      return null;
+    }
     return { id: data.user.id, email: data.user.email ?? null };
   }
   async createUser(input: { email: string; password: string; fullName: string; shopSlug?: string }) {
@@ -69,7 +74,10 @@ export function authenticate(db: Db, verifier: AuthVerifier) {
         'select id, role, shop_id, full_name, email from public.profiles where id = $1',
         [verified.id],
       );
-      if (!profile) return next(forbidden('No RentTrace profile exists for this account.'));
+      if (!profile) {
+        logger.warn('Signed-in user has no profile row', { userId: verified.id });
+        return next(forbidden('No RentTrace profile exists for this account. Check that DATABASE_URL belongs to the same Supabase project as SUPABASE_URL and that the migrations ran on it (npm run check:config).'));
+      }
       req.user = {
         id: profile.id,
         email: verified.email ?? profile.email,

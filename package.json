@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "RentTrace — AI-powered rental equipment management where every physical item has its own persistent Hindsight memory.",
+  "description": "RentTrace \u2014 AI-powered rental equipment management where every physical item has its own persistent Hindsight memory.",
   "engines": {
     "node": ">=20"
   },
@@ -22,7 +22,8 @@
     "seed:demo": "tsx scripts/seed-demo.ts",
     "memory:sync": "tsx scripts/memory-sync.ts",
     "memory:verify": "tsx scripts/verify-memory.ts",
-    "demo:cam001": "tsx scripts/demo-cam001.ts"
+    "demo:cam001": "tsx scripts/demo-cam001.ts",
+    "check:config": "tsx scripts/check-config.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.1",
