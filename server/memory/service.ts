@@ -179,68 +179,58 @@ export class MemoryService {
     return { retained, failed, skipped: false };
   }
 
-  /** Retain one outbox row. Row-level locking prevents two workers from delivering the same event concurrently. */
+  /**
+   * Retain one outbox row.
+   * No database transaction or row lock is held while waiting for Hindsight: a slow or dropped
+   * network connection can therefore never leave rows locked. Delivering the same event twice is
+   * harmless because the Hindsight document id is the event id and updateMode is "replace".
+   */
   async processOne(id: string): Promise<boolean> {
     if (!this.store) return false;
-    const client = await this.db.connect();
+    let ev: MemoryEventRow | null = null;
     try {
-      await client.query('begin');
-      const ev = await one<MemoryEventRow>(
-        client,
-        `select * from public.memory_events where id = $1 and status <> 'retained' for update skip locked`,
-        [id],
-      );
-      if (!ev) {
-        await client.query('commit');
-        return true; // already retained or being processed elsewhere
-      }
+      ev = await one<MemoryEventRow>(this.db, `select * from public.memory_events where id = $1`, [id]);
+      if (!ev || ev.status === 'retained') return true; // nothing to do
       const eq = await one<EquipmentRef>(
-        client,
+        this.db,
         'select id, shop_id, asset_code, name, memory_bank_id from public.equipment where id = $1',
         [ev.equipment_id],
       );
       if (!eq) throw new Error('Equipment for memory event no longer exists');
-      try {
-        const bankId = await this.ensureBank(client, eq);
-        await this.store.retain(bankId, {
-          content: ev.content,
-          documentId: ev.id,
-          timestamp: new Date(ev.occurred_at).toISOString(),
-          context: ev.context,
-          tags: Array.from(new Set([`equipment:${eq.asset_code}`, `event:${ev.event_type}`, ...ev.tags])),
-          metadata: {
-            ...ev.metadata,
-            memory_event_id: ev.id,
-            equipment_id: eq.id,
-            asset_code: eq.asset_code,
-            event_type: ev.event_type,
-            source_table: ev.source_table,
-            source_id: ev.source_id,
-          },
-        });
-        await client.query(
-          `update public.memory_events
-              set status = 'retained', attempts = attempts + 1, last_error = null, hindsight_bank_id = $2, retained_at = now()
-            where id = $1`,
-          [ev.id, bankId],
-        );
-        await client.query('commit');
-        return true;
-      } catch (err) {
-        await client.query(
-          `update public.memory_events set status = 'failed', attempts = attempts + 1, last_error = $2 where id = $1`,
-          [ev.id, errorMessage(err).slice(0, 1000)],
-        );
-        await client.query('commit');
-        logger.warn('Memory retain failed; will retry', { memoryEventId: ev.id, error: errorMessage(err) });
-        return false;
-      }
+      const bankId = await this.ensureBank(this.db, eq);
+      await this.store.retain(bankId, {
+        content: ev.content,
+        documentId: ev.id,
+        timestamp: new Date(ev.occurred_at).toISOString(),
+        context: ev.context,
+        tags: Array.from(new Set([`equipment:${eq.asset_code}`, `event:${ev.event_type}`, ...ev.tags])),
+        metadata: {
+          ...ev.metadata,
+          memory_event_id: ev.id,
+          equipment_id: eq.id,
+          asset_code: eq.asset_code,
+          event_type: ev.event_type,
+          source_table: ev.source_table,
+          source_id: ev.source_id,
+        },
+      });
+      await this.db.query(
+        `update public.memory_events
+            set status = 'retained', attempts = attempts + 1, last_error = null, hindsight_bank_id = $2, retained_at = now()
+          where id = $1`,
+        [ev.id, bankId],
+      );
+      return true;
     } catch (err) {
-      await client.query('rollback').catch(() => undefined);
-      logger.error('Memory processing error', { memoryEventId: id, error: errorMessage(err) });
+      if (ev) {
+        await this.db
+          .query(`update public.memory_events set status = 'failed', attempts = attempts + 1, last_error = $2 where id = $1 and status <> 'retained'`, [ev.id, errorMessage(err).slice(0, 1000)])
+          .catch(() => undefined);
+        logger.warn('Memory retain failed; will retry', { memoryEventId: ev.id, error: errorMessage(err) });
+      } else {
+        logger.error('Memory processing error', { memoryEventId: id, error: errorMessage(err) });
+      }
       return false;
-    } finally {
-      client.release();
     }
   }
 
