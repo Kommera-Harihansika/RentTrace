@@ -6,7 +6,7 @@ import type { EvidenceStorage } from '../lib/storage.js';
 export type NotificationType =
   | 'booking_requested' | 'booking_approved' | 'booking_rejected' | 'equipment_issued' | 'equipment_returned'
   | 'inspection_completed' | 'damage_alert' | 'damage_verified' | 'repair_update' | 'maintenance_update'
-  | 'dispute_opened' | 'dispute_updated' | 'memory_alert';
+  | 'dispute_opened' | 'dispute_updated' | 'memory_alert' | 'renter_photos';
 
 export async function notify(
   q: Queryable,
@@ -65,6 +65,8 @@ export interface ImageRow {
   inspection_id: string | null;
   repair_id: string | null;
   dispute_id: string | null;
+  booking_id?: string | null;
+  phase?: string | null;
   kind: string;
   storage_path: string;
   caption: string | null;

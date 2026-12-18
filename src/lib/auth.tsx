@@ -43,6 +43,9 @@ function explainProfileError(e: unknown): string {
       return `Signed in with Supabase${project}, but the RentTrace server rejected the session. SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in .env must belong to the same project as VITE_SUPABASE_URL. Run \`npm run check:config\`.`;
     if (e.status === 403)
       return `Signed in with Supabase${project}, but RentTrace has no profile for this account. Usually DATABASE_URL points to a different Supabase project, or the migrations were not run on this project. Run \`npm run check:config\`.`;
+    if (e.status === 503) return `Your email and password were accepted, but ${e.message.replace(/^The RentTrace/, 'the RentTrace')}`;
+    if (e.status >= 500)
+      return 'Your sign-in was accepted, but the RentTrace server failed while loading your profile. Look for the red "Unhandled request error" line in the terminal running `npm run dev`, and run `npm run check:config`.';
   }
   return (e as Error).message;
 }

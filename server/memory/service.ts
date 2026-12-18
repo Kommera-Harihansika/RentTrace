@@ -13,7 +13,8 @@ export type MemoryEventType =
   | 'damage_rejected'
   | 'repair_completed'
   | 'maintenance_completed'
-  | 'dispute_resolved';
+  | 'dispute_resolved'
+  | 'renter_evidence';
 
 export type SourceTable =
   | 'equipment'

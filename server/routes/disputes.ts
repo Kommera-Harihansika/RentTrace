@@ -7,6 +7,7 @@ import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
 import { imageUpload, storeImages } from '../lib/upload.js';
 import { audit, getEquipment, imagesFor, notify, withSignedUrls } from '../domain/common.js';
 import * as compose from '../memory/composer.js';
+import { renterPhotosFor } from './renter-photos.js';
 
 const uuid = z.string().uuid();
 
@@ -109,6 +110,7 @@ export function disputeRoutes(deps: AppDeps) {
       : null;
     res.json({
       dispute: detail,
+      renter_photos: await renterPhotosFor(db, storage, d.booking_id),
       equipment: { id: eq.id, asset_code: eq.asset_code, name: eq.name },
       damage,
       inspections: inspectionsWithImages,

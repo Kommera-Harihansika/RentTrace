@@ -17,7 +17,7 @@ export async function storeImages(
   q: Queryable,
   storage: EvidenceStorage,
   req: Request,
-  target: { shopId: string; equipmentId: string; kind: 'catalog' | 'inspection' | 'repair' | 'dispute'; inspectionId?: string; repairId?: string; disputeId?: string; uploadedBy: string; isDemo?: boolean },
+  target: { shopId: string; equipmentId: string; kind: 'catalog' | 'inspection' | 'repair' | 'dispute' | 'renter'; inspectionId?: string; repairId?: string; disputeId?: string; bookingId?: string; phase?: 'pickup' | 'return'; uploadedBy: string; isDemo?: boolean },
 ) {
   const files = (req.files as Express.Multer.File[] | undefined) ?? [];
   if (!files.length) throw badRequest('Attach at least one image in the "images" field.');
@@ -31,16 +31,16 @@ export async function storeImages(
       shopId: target.shopId,
       equipmentId: target.equipmentId,
       scope: target.kind,
-      scopeId: target.inspectionId ?? target.repairId ?? target.disputeId,
+      scopeId: target.inspectionId ?? target.repairId ?? target.disputeId ?? (target.bookingId && target.phase ? `${target.bookingId}-${target.phase}` : undefined),
       ext: type!.ext,
     });
     await storage.upload(path, f.buffer, type!.mime);
     const caption = typeof captions[i] === 'string' ? captions[i].slice(0, 300) : null;
     const row = await one(
       q,
-      `insert into public.equipment_images (shop_id, equipment_id, inspection_id, repair_id, dispute_id, kind, storage_path, mime_type, size_bytes, caption, uploaded_by, is_demo)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning *`,
-      [target.shopId, target.equipmentId, target.inspectionId ?? null, target.repairId ?? null, target.disputeId ?? null, target.kind, path, type!.mime, f.size, caption, target.uploadedBy, target.isDemo ?? false],
+      `insert into public.equipment_images (shop_id, equipment_id, inspection_id, repair_id, dispute_id, booking_id, phase, kind, storage_path, mime_type, size_bytes, caption, uploaded_by, is_demo)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning *`,
+      [target.shopId, target.equipmentId, target.inspectionId ?? null, target.repairId ?? null, target.disputeId ?? null, target.bookingId ?? null, target.phase ?? null, target.kind, path, type!.mime, f.size, caption, target.uploadedBy, target.isDemo ?? false],
     );
     saved.push(row);
   }

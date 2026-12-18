@@ -145,3 +145,20 @@ export function disputeResolved(
     (d.damage_record_id ? ` Related damage record ${shortId(d.damage_record_id)}.` : '')
   );
 }
+
+export function renterEvidence(
+  eq: Eq,
+  b: { id: string; customer_id: string },
+  phase: 'pickup' | 'return',
+  photos: Array<{ caption: string | null }>,
+  totalForPhase: number,
+  at: string | Date,
+) {
+  const captions = photos.map((p) => p.caption).filter(Boolean);
+  return (
+    `Renter-submitted evidence for ${eq.asset_code} (${eq.name}): ${customerRef(b.customer_id)} uploaded ${photos.length} ${phase} photo(s) ` +
+    `for booking ${shortId(b.id)} on ${day(at)} (${totalForPhase} ${phase} photo(s) in total for this rental).` +
+    (captions.length ? ` Renter notes: ${captions.join('; ')}.` : '') +
+    ` These photos were taken by the customer and are NOT a staff inspection; staff should compare them with the ${phase === 'pickup' ? 'pre-rental' : 'post-rental'} inspection.`
+  );
+}

@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import pg from 'pg';
-import { refFromDatabaseUrl, refFromKey, refFromProjectUrl, supabaseConfigWarnings } from '../shared/supabase-ref.js';
+import { refFromDatabaseUrl, refFromKey, refFromProjectUrl, supabaseConfigWarnings, explainDatabaseError } from '../shared/supabase-ref.js';
 
 const root = path.resolve(import.meta.dirname, '..');
 const envPath = path.join(root, '.env');
@@ -101,6 +101,8 @@ if (env.DATABASE_URL) {
     }
   } catch (e) {
     bad(`Could not connect: ${(e as Error).message.replace(/postgres(ql)?:\/\/[^@\s]+@/gi, 'postgresql://****@')}`);
+    const why = explainDatabaseError(e);
+    if (why) info(`Fix: ${why}`);
   } finally {
     await c.end().catch(() => undefined);
   }

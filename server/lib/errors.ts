@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { ZodError } from 'zod';
 import { logger, errorMessage } from './logger.js';
+import { explainDatabaseError } from '../../shared/supabase-ref.js';
 
 export class HttpError extends Error {
   constructor(public status: number, message: string, public code = 'error', public details?: unknown) {
@@ -47,6 +48,12 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
   const multerCode = (err as { code?: string })?.code;
   if (multerCode === 'LIMIT_FILE_SIZE' || multerCode === 'LIMIT_FILE_COUNT' || multerCode === 'LIMIT_UNEXPECTED_FILE') {
     res.status(400).json({ error: { code: 'upload_rejected', message: errorMessage(err) } });
+    return;
+  }
+  const dbProblem = explainDatabaseError(err);
+  if (dbProblem) {
+    logger.error('Database unavailable', { path: req.path, method: req.method, code: (err as { code?: string })?.code, reason: dbProblem });
+    res.status(503).json({ error: { code: 'database_unavailable', message: `The RentTrace server cannot reach its database: ${dbProblem} Run \`npm run check:config\` to confirm.` } });
     return;
   }
   logger.error('Unhandled request error', { path: req.path, method: req.method, error: errorMessage(err), stack: (err as Error)?.stack });

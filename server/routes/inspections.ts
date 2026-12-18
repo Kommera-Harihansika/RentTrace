@@ -9,6 +9,7 @@ import { imageUpload, storeImages } from '../lib/upload.js';
 import { audit, getEquipment, imagesFor, notify, withSignedUrls, type ImageRow } from '../domain/common.js';
 import * as compose from '../memory/composer.js';
 import type { ImageInput, KeyedText } from '../ai/provider.js';
+import { renterPhotosFor } from './renter-photos.js';
 
 const uuid = z.string().uuid();
 const conditionEnum = z.enum(['excellent', 'good', 'fair', 'poor', 'damaged']);
@@ -141,7 +142,9 @@ export function inspectionRoutes(deps: AppDeps) {
       knownDamage(db, ins.equipment_id, ins.id),
       ins.booking_id ? one(db, `select b.*, p.full_name as customer_name from public.bookings b join public.profiles p on p.id = b.customer_id where b.id = $1`, [ins.booking_id]) : Promise.resolve(null),
     ]);
+    const renterPhotos = ins.booking_id ? await renterPhotosFor(db, storage, ins.booking_id) : { pickup: [], return: [] };
     res.json({
+      renter_photos: renterPhotos,
       inspection: isStaff(user) ? ins : { ...ins, memory_context: null },
       equipment: { id: eq.id, asset_code: eq.asset_code, name: eq.name, accessories: eq.accessories, status: eq.status, condition: eq.condition },
       booking,

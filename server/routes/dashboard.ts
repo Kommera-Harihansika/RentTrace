@@ -86,7 +86,10 @@ export function dashboardRoutes(deps: AppDeps) {
   r.get('/customer', async (req, res) => {
     const user = currentUser(req);
     const [active, history, reports, disputes] = await Promise.all([
-      many(db, `select b.*, e.asset_code, e.name as equipment_name from public.bookings b join public.equipment e on e.id = b.equipment_id where b.customer_id = $1 and b.status in ('requested','approved','issued','returned') order by b.start_date`, [user.id]),
+      many(db, `select b.*, e.asset_code, e.name as equipment_name,
+                  (select count(*)::int from public.equipment_images i where i.booking_id = b.id and i.kind = 'renter' and i.phase = 'pickup') as pickup_photo_count,
+                  (select count(*)::int from public.equipment_images i where i.booking_id = b.id and i.kind = 'renter' and i.phase = 'return') as return_photo_count
+                from public.bookings b join public.equipment e on e.id = b.equipment_id where b.customer_id = $1 and b.status in ('requested','approved','issued','returned') order by b.start_date`, [user.id]),
       many(db, `select b.*, e.asset_code, e.name as equipment_name from public.bookings b join public.equipment e on e.id = b.equipment_id where b.customer_id = $1 order by b.created_at desc limit 50`, [user.id]),
       many(db, `select i.id, i.type, i.status, i.condition, i.created_at, i.booking_id, e.asset_code, e.name as equipment_name,
                   (select count(*)::int from public.damage_records d where d.inspection_id = i.id and d.status = 'verified_new') as verified_new_damage

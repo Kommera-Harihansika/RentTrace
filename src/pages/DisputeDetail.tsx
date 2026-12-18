@@ -7,9 +7,11 @@ import { useAuth } from '../lib/auth';
 import { date, dateTime, label, money, short } from '../lib/format';
 import { Badge, Button, Card, DemoTag, ErrorState, Field, Input, Notice, PageHeader, Select, Spinner, Textarea, useAction } from '../components/ui';
 import { sourceLink } from './EquipmentDetail';
+import { PhotoStrip } from '../components/RenterPhotos';
 
 interface Img { id: string; url: string | null; caption: string | null }
 interface Detail {
+  renter_photos?: { pickup: Img[]; return: Img[] };
   dispute: { id: string; reason: string; customer_statement: string; status: string; admin_decision: string | null; amount_charged: number | null; decided_at: string | null; customer_name: string; start_date: string; end_date: string; customer_id: string; created_at: string; is_demo: boolean };
   equipment: { id: string; asset_code: string; name: string };
   damage: { id: string; location: string; description: string; status: string; source: string; ai_confidence: number | null; verification_notes: string | null } | null;
@@ -71,6 +73,14 @@ export default function DisputeDetail() {
               </div>
             ) : <p className="text-sm text-slate-500">No inspections linked to this rental.</p>}
           </Card>
+          {data.renter_photos && (
+            <Card title="Renter's own photos" subtitle="Customer-taken evidence at pickup and return (server time-stamped)">
+              <div className="grid gap-4 md:grid-cols-2">
+                <div><h4 className="mb-2 text-sm font-semibold">At pickup ({data.renter_photos.pickup.length})</h4><PhotoStrip photos={data.renter_photos.pickup.map((p) => ({ ...p, created_at: (p as Img & { created_at?: string }).created_at ?? '' }))} empty="None." /></div>
+                <div><h4 className="mb-2 text-sm font-semibold">At return ({data.renter_photos.return.length})</h4><PhotoStrip photos={data.renter_photos.return.map((p) => ({ ...p, created_at: (p as Img & { created_at?: string }).created_at ?? '' }))} empty="None." /></div>
+              </div>
+            </Card>
+          )}
           {!open && (
             <Card title="Final decision">
               <p className="text-sm text-slate-700">{d.admin_decision}</p>

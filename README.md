@@ -58,6 +58,10 @@ Express API (Node, TS) — one Vercel function
   - Payments are recorded with status tracking.
 - **Inspections (mobile-friendly):** camera capture, accessory checklist, "still present" confirmation of known damage, new-damage entries, previous-vs-current photos side by side, the recalled memory panel, AI comparison and verification.
 - **Repairs & maintenance:** these update condition and availability, and retain the verified outcome. Repeat repairs are flagged.
+- **Renter photos (camera):** a customer takes their own photos with the phone or laptop camera, or picks files, at **pickup** and at **return**.
+  - Server-timestamped, at most 10 per step.
+  - Only the renter can upload, and only in the right window: pickup once approved (up to 24 h after collection); return while rented (up to 24 h after return).
+  - Shown to staff on the inspection and dispute pages, and retained in the item's memory as *customer evidence*, never as a staff inspection.
 - **Disputes:** customer submission with photos, evidence review (before/after inspections plus the item's memory), and an admin decision with optional re-classification of the damage.
 - **Dashboards:** admin (KPIs, charts, alerts, activity), staff (today's handovers, returns, pending inspections, repairs), customer (active rentals, return dates, reports, disputes).
 - **Realtime:** Supabase Realtime on bookings, equipment, inspections, damage, repairs, maintenance, disputes and notifications.
@@ -94,7 +98,10 @@ VITE_LOCAL_PREVIEW=true npm run dev:web
 | Staff | staff@renttrace.demo |
 | Customer A | ananya@renttrace.demo |
 | Customer B | rahul@renttrace.demo |
-| Customer | meera@renttrace.demo |
+| Customer C | meera@renttrace.demo |
+| New customer (empty states) | kiran@renttrace.demo |
+
+`npm run seed:demo -- --reset` deletes only demo data. It keeps the shop and every account, including your own Google sign-ins.
 
 Seeded items:
 - **CAM001**: scratch at intake; rented by A and returned clean; currently out with B.
@@ -102,6 +109,13 @@ Seeded items:
 - **DRN001**: gimbal fault repaired, recurred, then partially fixed (repeat damage and repair effectiveness).
 - **LEN001**: dust and maintenance history.
 - **PRJ001**: dent dispute resolved in the customer's favour.
+- **CAM003**: approved booking starting tomorrow, plus an overlapping request (approval is refused), a later request, and rejected and cancelled bookings.
+- **TRI001**: overdue, partially paid, missing accessory at pickup, renter pickup photos.
+- **GMB001**: just returned; the inspection awaits verification of a possible new scuff; renter pickup and return photos.
+- **MIC001**: verified new dent, dispute under review, repair in progress.
+- **LGT001**: brand-new item with no history (can be deleted).
+
+Step-by-step corner cases with expected results: **[TEST-CASES.md](TEST-CASES.md)**.
 
 ## Hackathon demo script (≈4 min)
 

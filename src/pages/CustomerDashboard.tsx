@@ -1,12 +1,14 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarDays, FileSearch, PackageCheck, Scale } from 'lucide-react';
+import { Camera, CalendarDays, FileSearch, PackageCheck, Scale } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAsync, useRealtime } from '../lib/hooks';
 import { useAuth } from '../lib/auth';
 import { date, label, money } from '../lib/format';
-import { Badge, Button, Card, EmptyState, ErrorState, PageHeader, Spinner, StatCard, Table, Td, useAction } from '../components/ui';
+import { Badge, Button, Card, EmptyState, ErrorState, Modal, Notice, PageHeader, Spinner, StatCard, Table, Td, useAction } from '../components/ui';
+import { RenterPhotos } from '../components/RenterPhotos';
 
-interface B { id: string; asset_code: string; equipment_name: string; start_date: string; end_date: string; status: string; total_amount: number; payment_status: string; rental_days: number }
+interface B { id: string; asset_code: string; equipment_name: string; start_date: string; end_date: string; status: string; total_amount: number; payment_status: string; rental_days: number; pickup_photo_count?: number; return_photo_count?: number }
 interface Data {
   active_rentals: B[];
   booking_history: B[];
@@ -19,6 +21,7 @@ export default function CustomerDashboard() {
   const { data, error, loading, reload } = useAsync(() => api.get<Data>('/dashboard/customer'));
   useRealtime(['bookings', 'inspections', 'disputes', 'damage_records'], reload, 'customer');
   const act = useAction();
+  const [photosFor, setPhotosFor] = useState<B | null>(null);
   if (loading && !data) return <Spinner />;
   if (error && !data) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return null;
@@ -33,9 +36,17 @@ export default function CustomerDashboard() {
         <StatCard label="Inspection reports" value={data.inspection_reports.length} icon={<FileSearch className="h-4 w-4" />} />
         <StatCard label="Disputes" value={data.disputes.length} icon={<Scale className="h-4 w-4" />} />
       </div>
+      {data.active_rentals.filter((b) => ['approved', 'issued'].includes(b.status) && !b.pickup_photo_count).map((b) => (
+        <Notice key={b.id} tone="warn" className="mt-4">
+          <span className="flex flex-wrap items-center justify-between gap-2">
+            <span>Protect yourself: take pickup photos of <b>{b.equipment_name}</b> when you collect it.</span>
+            <Button size="sm" variant="teal" onClick={() => setPhotosFor(b)}><Camera className="h-4 w-4" /> Take pickup photos</Button>
+          </span>
+        </Notice>
+      ))}
       <Card title="Active & upcoming" className="mt-6">
         {data.active_rentals.length ? (
-          <Table head={['Item', 'Dates', 'Status', 'Total', 'Payment', '']}>
+          <Table head={['Item', 'Dates', 'Status', 'Total', 'Payment', 'My photos', '']}>
             {data.active_rentals.map((b) => (
               <tr key={b.id}>
                 <Td><span className="font-medium">{b.equipment_name}</span> <span className="font-mono text-xs text-slate-400">{b.asset_code}</span></Td>
@@ -43,6 +54,15 @@ export default function CustomerDashboard() {
                 <Td><Badge value={b.status} /></Td>
                 <Td>{money(b.total_amount, shop?.currency)}</Td>
                 <Td><Badge value={b.payment_status} /></Td>
+                <Td>
+                  {b.status === 'requested' ? (
+                    <span className="text-xs text-slate-400">After approval</span>
+                  ) : (
+                    <Button size="sm" variant="secondary" onClick={() => setPhotosFor(b)}>
+                      <Camera className="h-3.5 w-3.5" /> {b.pickup_photo_count ?? 0} pickup · {b.return_photo_count ?? 0} return
+                    </Button>
+                  )}
+                </Td>
                 <Td className="text-right">
                   {['requested', 'approved'].includes(b.status) && (
                     <Button size="sm" variant="ghost" loading={act.busy === b.id} onClick={() => confirm('Cancel this booking?') && act.run(b.id, async () => { await api.post(`/bookings/${b.id}/cancel`); await reload(); })}>Cancel</Button>
@@ -89,6 +109,11 @@ export default function CustomerDashboard() {
           ))}
         </Table>
       </Card>
+          {photosFor && (
+        <Modal open onClose={() => setPhotosFor(null)} title={`My photos · ${photosFor.equipment_name}`} wide>
+          <RenterPhotos bookingId={photosFor.id} onChanged={reload} />
+        </Modal>
+      )}
     </>
   );
 }

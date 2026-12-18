@@ -20,6 +20,7 @@ export const DEMO_USERS = {
   customerA: { email: 'ananya@renttrace.demo', name: 'Ananya Rao (Customer A)', role: 'customer' as const },
   customerB: { email: 'rahul@renttrace.demo', name: 'Rahul Verma (Customer B)', role: 'customer' as const },
   customerC: { email: 'meera@renttrace.demo', name: 'Meera Iyer', role: 'customer' as const },
+  customerNew: { email: 'kiran@renttrace.demo', name: 'Kiran Das (new, no rentals)', role: 'customer' as const },
 };
 
 export interface SeedDeps {
@@ -44,9 +45,12 @@ export async function seedDemo(deps: SeedDeps) {
   const { db, storage, memory } = deps;
   const log = deps.log ?? console.log;
   const existing = await one<{ id: string }>(db, 'select id from public.shops where slug = $1', [DEMO_SHOP_SLUG]);
-  if (existing) throw new Error(`Demo shop already exists. Run with --reset to recreate it.`);
-
-  const shop = (await one<{ id: string }>(db, `insert into public.shops (name, slug, address, phone, currency) values ('RentTrace Demo Rentals', $1, 'MG Road, Bengaluru (fictional)', '+91 00000 00000', 'INR') returning id`, [DEMO_SHOP_SLUG]))!;
+  if (existing && (await one(db, 'select 1 from public.equipment where shop_id = $1 and is_demo limit 1', [existing.id]))) {
+    throw new Error('Demo data already exists. Run with --reset to recreate it.');
+  }
+  const shop =
+    existing ??
+    (await one<{ id: string }>(db, `insert into public.shops (name, slug, address, phone, currency) values ('RentTrace Demo Rentals', $1, 'MG Road, Bengaluru (fictional)', '+91 00000 00000', 'INR') returning id`, [DEMO_SHOP_SLUG]))!;
   const shopId = shop.id;
 
   const u: Record<keyof typeof DEMO_USERS, string> = {} as never;
@@ -58,8 +62,8 @@ export async function seedDemo(deps: SeedDeps) {
   log(`users: ${Object.values(DEMO_USERS).map((x) => x.email).join(', ')}`);
 
   const memIds: string[] = [];
-  const remember = async (eq: Eq, eventType: MemoryEventType, sourceTable: SourceTable, sourceId: string, content: string, occurredAt: string, context: string, tags: string[] = [], metadata: Record<string, string> = {}) => {
-    memIds.push(await memory.record(db, { shopId, equipmentId: eq.id, eventType, sourceTable, sourceId, content, context, tags, metadata, occurredAt, isDemo: true }));
+  const remember = async (eq: Eq, eventType: MemoryEventType, sourceTable: SourceTable, sourceId: string, content: string, occurredAt: string, context: string, tags: string[] = [], metadata: Record<string, string> = {}, idempotencyKey?: string) => {
+    memIds.push(await memory.record(db, { shopId, equipmentId: eq.id, eventType, sourceTable, sourceId, content, context, tags, metadata, occurredAt, isDemo: true, idempotencyKey }));
   };
 
   const addEquipment = async (e: { code: string; name: string; category: string; brand: string; model: string; serial: string; rate: number; deposit: number; accessories: string[]; description: string; at: string; cover: DemoView }) => {
@@ -86,14 +90,15 @@ export async function seedDemo(deps: SeedDeps) {
   }
 
   type DamageSpec = { location: string; description: string; severity?: string; status?: string; matches?: string; source?: string; confidence?: number; verifiedNote?: string };
-  async function inspection(eq: Eq, type: 'intake' | 'pre_rental' | 'post_rental' | 'routine', at: string, opts: { booking?: { id: string; customer_id: string }; condition: string; notes?: string; damages?: DamageSpec[]; photos: [DemoView, string][]; missing?: string[] }) {
+  async function inspection(eq: Eq, type: 'intake' | 'pre_rental' | 'post_rental' | 'routine', at: string, opts: { booking?: { id: string; customer_id: string }; condition: string; notes?: string; damages?: DamageSpec[]; photos: [DemoView, string][]; missing?: string[]; awaitingVerification?: boolean }) {
     const prev = await one<{ id: string }>(db, `select id from public.inspections where equipment_id = $1 and created_at < $2 order by created_at desc limit 1`, [eq.id, at]);
     const ins = (await one<{ id: string; created_at: string; type: string; condition: string; notes: string | null; booking_id: string | null; missing_accessories: string[]; accessories_present: string[]; submitted_at: string }>(
       db,
       `insert into public.inspections (shop_id, equipment_id, booking_id, type, status, condition, notes, accessories_present, missing_accessories, compared_to_inspection_id,
          ai_status, inspected_by, verified_by, verified_at, submitted_at, is_demo, created_at)
-       values ($1,$2,$3,$4,'verified',$5,$6,$7,$8,$9,'not_run',$10,$10,$11,$11,true,$11) returning *`,
-      [shopId, eq.id, opts.booking?.id ?? null, type, opts.condition, opts.notes ?? null, eq.accessories.filter((a) => !(opts.missing ?? []).includes(a)), opts.missing ?? [], prev?.id ?? null, u.staff, at],
+       values ($1,$2,$3,$4,$12,$5,$6,$7,$8,$9,'not_run',$10,$13,$14,$11,true,$11) returning *`,
+      [shopId, eq.id, opts.booking?.id ?? null, type, opts.condition, opts.notes ?? null, eq.accessories.filter((a) => !(opts.missing ?? []).includes(a)), opts.missing ?? [], prev?.id ?? null, u.staff, at,
+        opts.awaitingVerification ? 'submitted' : 'verified', opts.awaitingVerification ? null : u.staff, opts.awaitingVerification ? null : at],
     ))!;
     for (const [view, caption] of opts.photos) await upload(eq, 'inspection', ins.id, view, caption, at);
     const observed: compose.DamageLite[] = [];
@@ -124,15 +129,18 @@ export async function seedDemo(deps: SeedDeps) {
     const start = startDays <= 0 ? new Date(Date.now() - startDays * 86400000).toISOString().slice(0, 10) : dayAgo(startDays);
     const end = endDays <= 0 ? new Date(Date.now() - endDays * 86400000).toISOString().slice(0, 10) : dayAgo(endDays);
     const ch = calculateCharges(eq.daily_rate, eq.deposit, start, end);
+    const notGoingAhead = ['requested', 'rejected', 'cancelled'].includes(status);
     const b = (await one<{ id: string; customer_id: string; start_date: string; end_date: string }>(
       db,
       `insert into public.bookings (shop_id, equipment_id, customer_id, start_date, end_date, status, daily_rate, deposit, rental_days, rental_amount, total_amount,
          payment_status, amount_paid, approved_by, approved_at, issued_by, issued_at, returned_at, is_demo, created_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,true,$15) returning *`,
-      [shopId, eq.id, customer, start, end, status, eq.daily_rate, eq.deposit, ch.days, ch.rental, ch.total, extra.paid ? 'paid' : 'partially_paid', extra.paid ? ch.total : ch.deposit,
-        u.staff, ago(Math.max(startDays, 0) + 2), extra.issuedAgo !== undefined ? u.staff : null, extra.issuedAgo !== undefined ? ago(extra.issuedAgo, 9) : null, extra.returnedAgo !== undefined ? ago(extra.returnedAgo, 17) : null],
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,true,$19) returning *`,
+      [shopId, eq.id, customer, start, end, status, eq.daily_rate, eq.deposit, ch.days, ch.rental, ch.total,
+        notGoingAhead ? 'unpaid' : extra.paid ? 'paid' : 'partially_paid', notGoingAhead ? 0 : extra.paid ? ch.total : ch.deposit,
+        notGoingAhead ? null : u.staff, notGoingAhead ? null : ago(Math.max(startDays, 0) + 2), extra.issuedAgo !== undefined ? u.staff : null, extra.issuedAgo !== undefined ? ago(extra.issuedAgo, 9) : null, extra.returnedAgo !== undefined ? ago(extra.returnedAgo, 17) : null,
+        ago(Math.max(startDays, 0) + 3)],
     ))!;
-    await db.query(`insert into public.payments (shop_id, booking_id, kind, amount, method, recorded_by, is_demo, created_at) values ($1,$2,'deposit',$3,'upi',$4,true,$5)`, [shopId, b.id, ch.deposit || 1, u.staff, ago(Math.max(startDays, 0) + 1)]);
+    if (!notGoingAhead) await db.query(`insert into public.payments (shop_id, booking_id, kind, amount, method, recorded_by, is_demo, created_at) values ($1,$2,'deposit',$3,'upi',$4,true,$5)`, [shopId, b.id, ch.deposit || 1, u.staff, ago(Math.max(startDays, 0) + 1)]);
     if (extra.paid) await db.query(`insert into public.payments (shop_id, booking_id, kind, amount, method, recorded_by, is_demo, created_at) values ($1,$2,'rental',$3,'cash',$4,true,$5)`, [shopId, b.id, ch.rental, u.staff, ago(extra.returnedAgo ?? 0)]);
     return b;
   }
@@ -217,8 +225,92 @@ export async function seedDemo(deps: SeedDeps) {
   await db.query(`update public.damage_records set status = 'pre_existing', verification_notes = verification_notes || ' | Re-classified as pre-existing after dispute review.' where id = $1`, [dentId]);
   await remember(prj, 'dispute_resolved', 'disputes', disp.id, compose.disputeResolved(prj, disp, ago(8)) + ' The related damage record was re-classified as pre-existing.', ago(8), 'administrator dispute decision', ['dispute', 'verified', 'resolved_customer_favor']);
 
+  // =============================================================== EDGE-CASE SCENARIOS
+  // Each item below is prepared for specific tests. See TEST-CASES.md for the step-by-step checks.
+  async function renterPhoto(eq: Eq, bookingId: string, phase: 'pickup' | 'return', view: DemoView, caption: string, at: string) {
+    const data = await demoImage(view, `${eq.asset_code} · renter ${phase} photo`);
+    const path = evidencePath({ shopId, equipmentId: eq.id, scope: 'renter', scopeId: `${bookingId}-${phase}`, ext: 'jpg' });
+    await storage.upload(path, data, 'image/jpeg');
+    const row = (await one<{ id: string }>(
+      db,
+      `insert into public.equipment_images (shop_id, equipment_id, booking_id, phase, kind, storage_path, mime_type, size_bytes, caption, is_demo, created_at)
+       values ($1,$2,$3,$4,'renter',$5,'image/jpeg',$6,$7,true,$8) returning id`,
+      [shopId, eq.id, bookingId, phase, path, data.length, `${caption} (demo image)`, at],
+    ))!;
+    return row.id;
+  }
+  const renterMemory = async (eq: Eq, b: { id: string; customer_id: string }, phase: 'pickup' | 'return', captions: string[], at: string, key: string) =>
+    remember(eq, 'renter_evidence', 'bookings', b.id, compose.renterEvidence(eq, b, phase, captions.map((c) => ({ caption: c })), captions.length, at), at, `renter ${phase} photos`, ['renter_evidence', phase], { booking_id: b.id, phase }, `renter_evidence:bookings:${b.id}:${phase}:seed-${key}`);
+
+  // CAM003 — approved booking starting tomorrow (renter pickup photos, pre-rental inspection),
+  // an overlapping request that must be refused on approval, plus rejected/cancelled history.
+  const cam3 = await addEquipment({ code: 'CAM003', name: 'Sony A7 IV Camera', category: 'camera', brand: 'Sony', model: 'A7 IV', serial: 'DEMO-A7-0003', rate: 1800, deposit: 12000, accessories: ['battery', 'charger', 'strap', 'body cap'], description: 'TEST ITEM: booking conflicts and renter pickup photos.', at: ago(30), cover: { kind: 'camera-side', scratch: false } });
+  await inspection(cam3, 'intake', ago(30, 11), { condition: 'excellent', notes: 'Tiny dent on the hot-shoe cover.', damages: [{ location: 'hot-shoe cover', description: 'tiny dent', severity: 'minor' }], photos: [[{ kind: 'camera-side', scratch: false }, 'left side']] });
+  await booking(cam3, u.customerA, -1, -3, 'approved');
+  await booking(cam3, u.customerC, -2, -4, 'requested');
+  await booking(cam3, u.customerB, -10, -11, 'requested');
+  const rej = await booking(cam3, u.customerC, 20, 19, 'rejected');
+  await db.query(`update public.bookings set rejection_reason = 'Item reserved for a studio shoot on those dates.' where id = $1`, [rej.id]);
+  await booking(cam3, u.customerB, 15, 14, 'cancelled');
+
+  // TRI001 — issued, OVERDUE by 2 days, partly paid, missing accessory at pickup,
+  // renter already uploaded pickup photos (return photos can be added now).
+  const tri = await addEquipment({ code: 'TRI001', name: 'Manfrotto Video Tripod', category: 'tripod', brand: 'Manfrotto', model: 'MVK502', serial: 'DEMO-MF-0001', rate: 400, deposit: 3000, accessories: ['quick-release plate', 'carry bag'], description: 'TEST ITEM: overdue return, missing accessory, renter return photos.', at: ago(45), cover: { kind: 'lens' } });
+  await inspection(tri, 'intake', ago(45, 11), { condition: 'good', photos: [[{ kind: 'lens' }, 'head and legs']] });
+  const bT = await booking(tri, u.customerB, 5, 2, 'issued', { issuedAgo: 5 });
+  const preT = await inspection(tri, 'pre_rental', ago(5, 9), { booking: bT, condition: 'good', notes: 'Quick-release plate not found at handover; customer informed.', missing: ['quick-release plate'], photos: [[{ kind: 'lens' }, 'tripod at handover']] });
+  await issue(tri, bT, ago(5, 9), preT.id);
+  await renterPhoto(tri, bT.id, 'pickup', { kind: 'lens' }, 'Tripod legs, all clips work', ago(5, 10));
+  await renterPhoto(tri, bT.id, 'pickup', { kind: 'lens', dust: true }, 'Small mark on the head', ago(5, 10));
+  await renterMemory(tri, bT, 'pickup', ['Tripod legs, all clips work', 'Small mark on the head'], ago(5, 10), 'tri');
+  await db.query(`update public.equipment set status = 'rented' where id = $1`, [tri.id]);
+
+  // GMB001 — returned 3 hours ago (renter can still add return photos for 24 h);
+  // return inspection SUBMITTED with a possible new scuff awaiting staff verification.
+  const gmb = await addEquipment({ code: 'GMB001', name: 'DJI RS 4 Gimbal', category: 'gimbal', brand: 'DJI', model: 'RS 4', serial: 'DEMO-RS4-0001', rate: 900, deposit: 7000, accessories: ['tripod grip', 'USB-C cable', 'quick-release plate'], description: 'TEST ITEM: damage verification and renter return photos.', at: ago(25), cover: { kind: 'drone' } });
+  await inspection(gmb, 'intake', ago(25, 11), { condition: 'excellent', photos: [[{ kind: 'drone' }, 'front']] });
+  const bG = await booking(gmb, u.customerC, 3, 1, 'returned', { issuedAgo: 3 });
+  const preG = await inspection(gmb, 'pre_rental', ago(3, 9), { booking: bG, condition: 'excellent', photos: [[{ kind: 'drone' }, 'front at handover']] });
+  await issue(gmb, bG, ago(3, 9), preG.id);
+  await renterPhoto(gmb, bG.id, 'pickup', { kind: 'drone' }, 'Gimbal at pickup, no marks', ago(3, 10));
+  await renterMemory(gmb, bG, 'pickup', ['Gimbal at pickup, no marks'], ago(3, 10), 'g1');
+  const returnedAt = new Date(Date.now() - 3 * 3_600_000).toISOString();
+  await db.query(`update public.bookings set returned_at = $2 where id = $1`, [bG.id, returnedAt]);
+  await returned(gmb, bG, returnedAt);
+  await renterPhoto(gmb, bG.id, 'return', { kind: 'drone', scuff: true }, 'Returned in the case; scuff was there at pickup?', returnedAt);
+  await renterMemory(gmb, bG, 'return', ['Returned in the case; scuff was there at pickup?'], returnedAt, 'g2');
+  await inspection(gmb, 'post_rental', returnedAt, { booking: bG, condition: 'good', notes: 'Scuff on the motor arm. Not visible in the pre-rental photo; needs verification.', awaitingVerification: true, damages: [{ location: 'roll motor arm', description: 'scuff about 2 cm long', severity: 'minor', status: 'suspected_new' }], photos: [[{ kind: 'drone', scuff: true }, 'motor arm at return']] });
+  await db.query(`update public.equipment set status = 'inspection_pending' where id = $1`, [gmb.id]);
+
+  // MIC001 — verified new damage, customer dispute UNDER REVIEW (admin decides), repair in progress.
+  const mic = await addEquipment({ code: 'MIC001', name: 'Rode Wireless GO II Mic Kit', category: 'audio', brand: 'Rode', model: 'Wireless GO II', serial: 'DEMO-RODE-0001', rate: 600, deposit: 4000, accessories: ['2 transmitters', 'receiver', 'charging case', 'windshields'], description: 'TEST ITEM: open dispute and repair in progress.', at: ago(40), cover: { kind: 'projector' } });
+  await inspection(mic, 'intake', ago(40, 11), { condition: 'good', photos: [[{ kind: 'projector' }, 'kit']] });
+  const bM = await booking(mic, u.customerA, 9, 7, 'completed', { issuedAgo: 9, returnedAgo: 7, paid: true });
+  const preM = await inspection(mic, 'pre_rental', ago(9, 9), { booking: bM, condition: 'good', photos: [[{ kind: 'projector' }, 'kit at handover']] });
+  await issue(mic, bM, ago(9, 9), preM.id);
+  await returned(mic, bM, ago(7, 17));
+  const postM = await inspection(mic, 'post_rental', ago(7, 18), { booking: bM, condition: 'fair', damages: [{ location: 'transmitter 2 grille', description: 'dented grille', severity: 'moderate', status: 'verified_new', verifiedNote: 'Dent clearly visible; grille was smooth in the pre-rental photo.' }], photos: [[{ kind: 'projector', dent: true }, 'transmitter grille at return']] });
+  const dentM = postM.damage['transmitter 2 grille'];
+  const dM = (await one<compose.DamageLite & { inspection_id: string; booking_id: string | null; verification_notes: string | null; estimated_cost: number | null }>(db, 'select * from public.damage_records where id = $1', [dentM]))!;
+  await remember(mic, 'damage_verified', 'damage_records', dentM, compose.damageDecision(mic, dM, 'verified_new', ago(7, 19)), ago(7, 19), 'human-verified inspection outcome', ['verified', 'damage', 'verified_new']);
+  await db.query(
+    `insert into public.disputes (shop_id, booking_id, equipment_id, customer_id, damage_record_id, reason, customer_statement, status, is_demo, created_at)
+     values ($1,$2,$3,$4,$5,'Dent was not caused by me','The kit was in its case the whole time. I think the dent happened before I rented it.','under_review',true,$6)`,
+    [shopId, bM.id, mic.id, u.customerA, dentM, ago(6)],
+  );
+  await db.query(
+    `insert into public.repair_records (shop_id, equipment_id, damage_record_id, fault, vendor, cost, status, created_by, is_demo, started_at)
+     values ($1,$2,$3,'Dented transmitter grille','Audio Care (fictional)',1200,'in_progress',$4,true,$5)`,
+    [shopId, mic.id, dentM, u.staff, ago(6)],
+  );
+  await db.query(`update public.equipment set status = 'under_repair' where id = $1`, [mic.id]);
+
+  // LGT001 — brand new item with no history: an admin can DELETE it permanently
+  // (items with history are retired instead).
+  await addEquipment({ code: 'LGT001', name: 'Godox LED Panel Light', category: 'lighting', brand: 'Godox', model: 'LED500', serial: 'DEMO-GDX-0001', rate: 300, deposit: 2000, accessories: ['power adapter', 'diffuser'], description: 'TEST ITEM: no history, so it can be deleted.', at: ago(1), cover: { kind: 'projector' } });
+
   await db.query(`insert into public.audit_logs (shop_id, actor_id, action, details) values ($1,$2,'demo.seed','{"synthetic":true}')`, [shopId, u.admin]);
-  log(`equipment: CAM001, CAM002, DRN001, LEN001, PRJ001 · ${memIds.length} memory events queued`);
+  log(`equipment: CAM001, CAM002, DRN001, LEN001, PRJ001 + test items CAM003, TRI001, GMB001, MIC001, LGT001 · ${memIds.length} memory events queued`);
 
   let retained = 0;
   if (memory.enabled) {
@@ -230,20 +322,22 @@ export async function seedDemo(deps: SeedDeps) {
   return { shopId, users: u, equipment: { cam1: cam1.id, cam2: cam2.id, drn: drn.id, len: len.id, prj: prj.id }, cam1BookingB: bB.id, memories: memIds.length, retained };
 }
 
-/** Removes the demo shop and all its rows (FK-safe order). Auth users are returned for deletion by the caller. */
-export async function resetDemo(db: Db): Promise<string[]> {
+/**
+ * Removes every demo row (is_demo = true) but KEEPS the shop and every account, so real users
+ * (for example Google sign-ins attached to the demo shop) are never deleted. Demo users are reused.
+ */
+export async function resetDemo(db: Db): Promise<void> {
   const shop = await one<{ id: string }>(db, 'select id from public.shops where slug = $1', [DEMO_SHOP_SLUG]);
-  if (!shop) return [];
-  const users = (await db.query('select id from public.profiles where shop_id = $1', [shop.id])).rows.map((r) => r.id as string);
-  for (const t of ['notifications', 'audit_logs', 'memory_events', 'payments', 'equipment_images']) await db.query(`delete from public.${t} where shop_id = $1`, [shop.id]);
-  await db.query('delete from public.disputes where shop_id = $1', [shop.id]);
-  await db.query('update public.repair_records set damage_record_id = null where shop_id = $1', [shop.id]);
-  await db.query('update public.damage_records set matched_damage_id = null, repaired_by_repair_id = null where shop_id = $1', [shop.id]);
-  await db.query('delete from public.damage_records where shop_id = $1', [shop.id]);
-  for (const t of ['repair_records', 'maintenance_records']) await db.query(`delete from public.${t} where shop_id = $1`, [shop.id]);
-  await db.query('update public.inspections set compared_to_inspection_id = null where shop_id = $1', [shop.id]);
-  for (const t of ['inspections', 'bookings', 'equipment']) await db.query(`delete from public.${t} where shop_id = $1`, [shop.id]);
-  await db.query('delete from public.profiles where shop_id = $1', [shop.id]);
-  await db.query('delete from public.shops where id = $1', [shop.id]);
-  return users;
+  if (!shop) return;
+  const s = shop.id;
+  await db.query('delete from public.notifications where shop_id = $1', [s]);
+  await db.query(`delete from public.audit_logs where shop_id = $1`, [s]);
+  for (const t of ['memory_events', 'payments', 'equipment_images']) await db.query(`delete from public.${t} where shop_id = $1 and is_demo`, [s]);
+  await db.query('delete from public.disputes where shop_id = $1 and is_demo', [s]);
+  await db.query('update public.repair_records set damage_record_id = null where shop_id = $1 and is_demo', [s]);
+  await db.query('update public.damage_records set matched_damage_id = null, repaired_by_repair_id = null where shop_id = $1 and is_demo', [s]);
+  await db.query('delete from public.damage_records where shop_id = $1 and is_demo', [s]);
+  for (const t of ['repair_records', 'maintenance_records']) await db.query(`delete from public.${t} where shop_id = $1 and is_demo`, [s]);
+  await db.query('update public.inspections set compared_to_inspection_id = null where shop_id = $1 and is_demo', [s]);
+  for (const t of ['inspections', 'bookings', 'equipment']) await db.query(`delete from public.${t} where shop_id = $1 and is_demo`, [s]);
 }

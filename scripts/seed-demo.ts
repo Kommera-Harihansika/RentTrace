@@ -24,9 +24,8 @@ async function findUserId(email: string) {
 
 async function main() {
   if (process.argv.includes('--reset')) {
-    const ids = await resetDemo(deps.db);
-    for (const id of ids) await admin.auth.admin.deleteUser(id).catch(() => undefined);
-    console.log(`Reset: removed demo shop and ${ids.length} demo users.`);
+    await resetDemo(deps.db);
+    console.log('Reset: removed all demo rows. Accounts (including your own sign-ins) were kept.');
   }
   // Ensure the demo shop exists before users are created, so the signup trigger can attach them.
   const result = await seedDemo({

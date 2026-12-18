@@ -82,8 +82,9 @@ describe('database (Supabase Postgres) unavailable', () => {
     });
     const health = await request(app).get('/api/health').expect(503);
     expect(health.body.status).toBe('degraded');
-    const r = await request(app).get('/api/me').set('Authorization', 'Bearer test-token:00000000-0000-0000-0000-000000000001').expect(500);
-    expect(r.body.error.message).toMatch(/logged/);
+    const r = await request(app).get('/api/me').set('Authorization', 'Bearer test-token:00000000-0000-0000-0000-000000000001').expect(503);
+    expect(r.body.error.code).toBe('database_unavailable');
+    expect(r.body.error.message).toMatch(/cannot reach its database/);
     expect(JSON.stringify(r.body)).not.toMatch(/ECONNREFUSED|localhost/); // no internals leaked
     await db.end();
   });

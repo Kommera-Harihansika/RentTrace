@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { refFromDatabaseUrl, refFromKey, refFromProjectUrl, supabaseConfigWarnings } from '../../shared/supabase-ref.js';
+import { databaseUrlProblems, explainDatabaseError, refFromDatabaseUrl, refFromKey, refFromProjectUrl, supabaseConfigWarnings } from '../../shared/supabase-ref.js';
 
 const A = 'vpijjwdknhelsnphukjm';
 const B = 'qmgqurigrjsxtorpzmcc';
@@ -52,5 +52,18 @@ describe('Supabase project matching', () => {
         SUPABASE_SERVICE_ROLE_KEY: 'sb_secret_y',
       }),
     ).toEqual([]);
+  });
+});
+
+describe('database url problems', () => {
+  it('flags the IPv6-only direct host and a leftover placeholder', () => {
+    expect(databaseUrlProblems('postgresql://postgres:x@db.vpijjwdknhelsnphukjm.supabase.co:5432/postgres')[0]).toMatch(/Session pooler/);
+    expect(databaseUrlProblems('postgresql://postgres.vpijjwdknhelsnphukjm:[YOUR-PASSWORD]@aws-0-ap-south-1.pooler.supabase.com:5432/postgres')[0]).toMatch(/placeholder/);
+    expect(databaseUrlProblems('postgresql://postgres.vpijjwdknhelsnphukjm:abc@aws-0-ap-south-1.pooler.supabase.com:5432/postgres')).toEqual([]);
+  });
+  it('explains connection errors and ignores other errors', () => {
+    expect(explainDatabaseError({ code: 'ENOTFOUND' })).toMatch(/could not be found/);
+    expect(explainDatabaseError({ message: 'Tenant or user not found' })).toMatch(/postgres.<project-ref>/);
+    expect(explainDatabaseError(new Error('boom'))).toBeNull();
   });
 });

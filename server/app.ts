@@ -13,6 +13,7 @@ import { damageRoutes, repairRoutes } from './routes/damage-repairs.js';
 import { disputeRoutes } from './routes/disputes.js';
 import { memoryRoutes, preRentalBriefRoute } from './routes/memory.js';
 import { dashboardRoutes, userRoutes } from './routes/dashboard.js';
+import { renterPhotoRoutes } from './routes/renter-photos.js';
 
 export function createApp(deps: AppDeps) {
   const app = express();
@@ -58,6 +59,7 @@ export function createApp(deps: AppDeps) {
   app.use('/api/equipment/:id/memory', memory.item);
   app.use('/api/equipment', equipmentRoutes(deps));
   app.use('/api/bookings', preRentalBriefRoute(deps));
+  app.use('/api/bookings', renterPhotoRoutes(deps));
   app.use('/api/bookings', bookingRoutes(deps));
   app.use('/api/inspections', inspectionRoutes(deps));
   app.use('/api/damage', damageRoutes(deps));

@@ -8,13 +8,16 @@ import { useAuth } from '../lib/auth';
 import { date, dateTime, label, short } from '../lib/format';
 import { Badge, Button, Card, DemoTag, EmptyState, ErrorState, Field, Input, Modal, Notice, PageHeader, Select, Spinner, Textarea, useAction } from '../components/ui';
 import { sourceLink } from './EquipmentDetail';
+import { PhotoStrip } from '../components/RenterPhotos';
 
 interface Img { id: string; url: string | null; caption: string | null; created_at: string }
 interface Damage { id: string; location: string; description: string; severity: string; status: string; source: string; ai_confidence: number | null; verification_notes: string | null; created_at: string; inspection_id: string }
 interface Finding { location: string; description: string; classification: 'previously_recorded' | 'possible_new' | 'uncertain'; matched_known_damage: string | null; confidence: number; severity: string; evidence: string }
 interface AiResult { summary: string; image_quality: string; findings: Finding[]; known_damage_not_visible: string[]; recommendations: string[]; limitations: string[]; model: string; images_analyzed: number; damage_keys: Record<string, string>; memory_keys: Record<string, string | null>; analyzed_at: string }
 interface Recall { status: string; error?: string; memories: { id: string; text: string; occurredAt: string | null; ref: { sourceTable: string; sourceId: string; eventType: string } | null }[] }
+interface RenterPhotoSet { pickup: Img[]; return: Img[] }
 interface Detail {
+  renter_photos?: RenterPhotoSet;
   inspection: { id: string; type: string; status: string; condition: string | null; notes: string | null; accessories_present: string[]; missing_accessories: string[]; ai_status: string; ai_result: AiResult | null; ai_error: string | null; memory_context: Recall | null; booking_id: string | null; created_at: string; is_demo: boolean; equipment_id: string };
   equipment: { id: string; asset_code: string; name: string; accessories: string[]; status: string };
   booking: { id: string; customer_name: string; start_date: string; end_date: string; status: string } | null;
@@ -236,6 +239,15 @@ export default function InspectionPage() {
               <Gallery images={data.images} empty="No photos yet" />
             </Card>
           </div>
+
+          {data.booking && data.renter_photos && (data.renter_photos.pickup.length > 0 || data.renter_photos.return.length > 0) && (
+            <Card title="Renter's own photos" subtitle="Taken by the customer on their phone; time-stamped by the server. Compare with the staff photos above.">
+              <div className="grid gap-4 md:grid-cols-2">
+                <div><h4 className="mb-2 text-sm font-semibold">At pickup ({data.renter_photos.pickup.length})</h4><PhotoStrip photos={data.renter_photos.pickup} empty="No pickup photos from the renter." /></div>
+                <div><h4 className="mb-2 text-sm font-semibold">At return ({data.renter_photos.return.length})</h4><PhotoStrip photos={data.renter_photos.return} empty="No return photos from the renter." /></div>
+              </div>
+            </Card>
+          )}
 
           {staff && ins.status === 'draft' && <DraftForm d={data} onDone={reload} />}
 
